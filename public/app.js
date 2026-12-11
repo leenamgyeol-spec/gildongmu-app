@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   // 배포할 때 wrangler.toml 의 BUILD, sw.js 의 BUILD, index.html 의 ?v= 와 같이 올린다.
-  const BUILD = 2;
+  const BUILD = 3;
   const BOOK = window.BOOK;
   const qs = new URLSearchParams(location.search);
 
@@ -187,8 +187,16 @@
     }
     return r;
   }
+  // 집합 장소 위치는 서버로 보내지 않고 이 휴대폰에만 둔다 (같이 가는 사람 폰에서는 장소 이름으로 찾는다)
+  const locOf = (m) => load('gd.locs', {})[m.id] || null;
+  function setLoc(id, pos) {
+    const all = load('gd.locs', {});
+    if (pos) all[id] = { lat: pos.lat, lon: pos.lon, acc: pos.acc };
+    else delete all[id];
+    save('gd.locs', all);
+  }
   function forgetTrip() {
-    for (const k of ['gd.id', 'gd.key', 'gd.trip', 'gd.extra', 'gd.dirty', 'gd.draft', 'gd.wx', 'gd.notes', 'gd.chat', 'gd.trs', 'gd.talkLang', 'gd.push', 'gd.vkey']) {
+    for (const k of ['gd.id', 'gd.key', 'gd.trip', 'gd.extra', 'gd.dirty', 'gd.draft', 'gd.wx', 'gd.notes', 'gd.chat', 'gd.trs', 'gd.talkLang', 'gd.push', 'gd.vkey', 'gd.locs', 'gd.makeReq']) {
       try { localStorage.removeItem(k); } catch { /* 무시 */ }
     }
     Object.assign(S, { id: '', key: '', trip: null, extra: { meets: [], hotels: [], memos: [] }, dirty: false, draft: null, wx: null, notes: {}, chat: [], trs: [], talkLang: null });
@@ -713,9 +721,13 @@
     $('#tabs').replaceChildren();
     $('#top').replaceChildren();
     const note = h('div', { class: 'msg', role: 'alert' }, msg);
-    const btn = h('button', { class: 'btn-ink btn-wide', style: 'margin-top:20px' }, '일정 넣기');
-    btn.addEventListener('click', async () => {
-      btn.disabled = true;
+    const agree = h('input', { type: 'checkbox', id: 'agree' });
+    const btn = h('button', { class: 'btn-ink btn-wide', style: 'margin-top:14px' }, '일정 넣기');
+    const btn2 = h('button', { class: 'btn-line btn-wide', style: 'margin-top:8px' }, '같이 일정 짜기');
+    // 새 여행을 만들고(열쇠 받기) 다음 화면으로
+    const begin = async (b, next) => {
+      if (!agree.checked) { note.textContent = '아래 동의에 체크해 주세요.'; return; }
+      b.disabled = true;
       note.textContent = '';
       try {
         const r = await fetch('/api/new', { method: 'POST' });
@@ -726,12 +738,15 @@
         S.key = d.key;
         save('gd.id', S.id);
         save('gd.key', S.key);
-        inputView();
+        save('gd.agreed', Date.now());
+        next();
       } catch (e) {
         note.textContent = e.message === 'busy' ? '잠깐 뒤에 다시 눌러 주세요.' : '인터넷 연결을 확인해 주세요.';
-        btn.disabled = false;
+        b.disabled = false;
       }
-    });
+    };
+    btn.addEventListener('click', () => begin(btn, () => inputView()));
+    btn2.addEventListener('click', () => begin(btn2, () => makeView()));
     $('#app').className = '';
     const blank = (k, text) => h('tr', null, h('td', { class: 'n' }, String(k)), h('td', { class: 'd' }), h('td', { class: 'r faint' }, text || ''));
     $('#app').replaceChildren(h('div', { class: 'gate blank-sheet' },
@@ -739,9 +754,74 @@
       h('h1', null, '여행 일정표'),
       h('table', { class: 'plan' },
         h('thead', null, h('tr', null, h('th', { style: 'text-align:center' }, '일차'), h('th', null, '날짜'), h('th', null, '지역과 일정'))),
-        h('tbody', null, blank(1, '캡처나 글로 일정을 넣으면 여기가 채워져요'), blank(2), blank(3))),
-      btn, note,
+        h('tbody', null, blank(1, '일정을 넣거나 같이 짜면 여기가 채워져요'), blank(2), blank(3))),
+      h('label', { class: 'consent', for: 'agree' }, agree,
+        h('span', null, '만 14세 이상이고, ', h('a', { href: '/privacy.html', target: '_blank' }, '개인정보 처리방침'), '과 ', h('a', { href: '/terms.html', target: '_blank' }, '이용약관'), '에 동의해요.')),
+      btn, btn2, note,
       h('p', { class: 'note', style: 'margin-top:14px' }, '※ 같이 가는 사람이 이미 만들었으면 받은 초대 링크를 여세요.')));
+  }
+
+  // 같이 일정 짜기: 어디로, 언제, 며칠, 누구와, 어떤 속도, 좋아하는 것 → 날짜별 초안
+  const LIKES = ['맛집', '역사·유적', '미술관·박물관', '자연·풍경', '쇼핑', '야경', '온천·쉬기', '아이와 갈 곳'];
+  function makeView(msg = '') {
+    S.mode = 'make';
+    plainTop('같이 일정 짜기');
+    const req = load('gd.makeReq', null) || { dest: '', start: '', days: 4, who: '혼자', pace: '보통', likes: [], more: '' };
+    const dest = h('input', { class: 'in', type: 'text', value: req.dest, placeholder: '예: 오사카, 교토' });
+    const start = h('input', { class: 'in', type: 'date', value: req.start });
+    const days = h('select', { class: 'in' }, Array.from({ length: 14 }, (_, i) => h('option', { value: String(i + 1), selected: i + 1 === Number(req.days) }, `${i + 1}일`)));
+    const pick = (opts, cur, multi) => {
+      const box = h('div', { class: 'picks' });
+      let val = multi ? [...cur] : cur;
+      const draw = () => box.replaceChildren(...opts.map((o) => h('button', {
+        type: 'button',
+        'aria-pressed': String(multi ? val.includes(o) : val === o),
+        onclick: () => { val = multi ? (val.includes(o) ? val.filter((x) => x !== o) : [...val, o]) : o; draw(); },
+      }, o)));
+      draw();
+      return { box, get: () => val };
+    };
+    const who = pick(['혼자', '친구', '연인', '가족', '부모님과', '아이와'], req.who, false);
+    const pace = pick(['느긋하게', '보통', '빡빡하게'], req.pace, false);
+    const likes = pick(LIKES, req.likes, true);
+    const more = h('textarea', { class: 'in', rows: 3, placeholder: '예: 첫날은 밤 9시 도착, 하루는 유니버설 스튜디오' }, req.more);
+    const status = h('div', { class: 'msg', role: 'status' }, msg);
+    const go = h('button', { class: 'btn-ink btn-wide', style: 'margin-top:18px' }, '일정 짜기');
+    go.addEventListener('click', async () => {
+      const r0 = { dest: dest.value.trim(), start: start.value, days: Number(days.value), who: who.get(), pace: pace.get(), likes: likes.get(), more: more.value.trim() };
+      if (!r0.dest) { status.textContent = '어디로 가는지 적어 주세요.'; return; }
+      if (!r0.start) { status.textContent = '출발 날짜를 골라 주세요.'; return; }
+      save('gd.makeReq', r0);
+      go.disabled = true;
+      status.textContent = '일정 짜는 중 (1분쯤 걸려요. 화면을 끄지 마세요)';
+      try {
+        const draft = await makeDraft(r0);
+        S.draft = draft;
+        save('gd.draft', draft);
+        reviewView(draft, false, r0);
+      } catch (e) {
+        go.disabled = false;
+        if (e.message === 'pass') return;
+        status.textContent = e.message.startsWith('quota') ? quotaMsg(e.message.split(':')[1]) : '일정을 짜지 못했어요. 다시 눌러 주세요.';
+      }
+    });
+    $('#app').className = '';
+    $('#app').replaceChildren(h('div', { class: 'onb' },
+      field('어디로', dest),
+      h('div', { class: 'two' }, field('출발 날짜', start), field('며칠', days)),
+      field('누구와', who.box),
+      field('얼마나 다닐까요', pace.box),
+      field('좋아하는 것 (여러 개)', likes.box),
+      field('더 바라는 것', more),
+      go, status,
+      h('button', { class: 'linkish', style: 'margin-top:16px', onclick: () => inputView() }, '이미 정한 일정이 있으면 넣기')));
+    window.scrollTo(0, 0);
+  }
+  async function makeDraft(req, prev, change) {
+    const r = await api('/api/parse/make', { method: 'POST', body: JSON.stringify({ ...req, prev: prev || null, change: change || '' }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.draft) throw new Error(d.error === 'quota' ? `quota:${d.why}` : d.error || 'make');
+    return d.draft;
   }
 
   function inputView(msg = '') {
@@ -816,9 +896,9 @@
   }
 
   // 정리된 일정을 확인하고 고치는 화면 (처음 만들 때와 나중에 고칠 때 같이 쓴다)
-  function reviewView(draft, editing) {
+  function reviewView(draft, editing, made) {
     S.mode = 'review';
-    plainTop(editing ? '일정 고치기' : '이렇게 읽었어요');
+    plainTop(editing ? '일정 고치기' : made ? '이렇게 짜 봤어요' : '이렇게 읽었어요');
     const d = JSON.parse(JSON.stringify(draft));
     const title = h('input', { class: 'in', type: 'text', value: d.title || '' });
     let kind = d.kind === 'package' || d.kind === 'free' ? d.kind : '';
@@ -861,10 +941,33 @@
     });
     const status = h('div', { class: 'msg', role: 'status' });
     const go = h('button', { class: 'btn-ink btn-wide', style: 'margin-top:18px' }, editing ? '고친 대로 저장' : '이대로 시작하기');
-    go.addEventListener('click', async () => {
-      if (!kind) { status.textContent = '패키지인지 자유 여행인지 골라 주세요.'; return; }
-      if (!rows.length) { status.textContent = '하루 이상 있어야 해요.'; return; }
-      const days = rows.map((r, i) => {
+    // 같이 짠 일정: 바꾸고 싶은 것을 말하면 다시 짠다
+    let redo = null;
+    if (made) {
+      const ask = h('textarea', { class: 'in', rows: 2, placeholder: '예: 둘째 날은 덜 걷게, 하루는 쇼핑만' });
+      const redoBtn = h('button', { class: 'btn-line', type: 'button' }, '이대로 다시 짜기');
+      const redoMsg = h('div', { class: 'msg', role: 'status' });
+      redoBtn.addEventListener('click', async () => {
+        const change = ask.value.trim();
+        if (!change) { redoMsg.textContent = '바꾸고 싶은 것을 적어 주세요.'; return; }
+        redoBtn.disabled = true;
+        redoMsg.textContent = '다시 짜는 중 (1분쯤)';
+        try {
+          const next = await makeDraft(made, { title: title.value.trim(), kind: 'free', days: collect() }, change);
+          S.draft = next;
+          save('gd.draft', next);
+          reviewView(next, false, made);
+          toast('다시 짰어요');
+        } catch (e) {
+          redoBtn.disabled = false;
+          if (e.message === 'pass') return;
+          redoMsg.textContent = e.message.startsWith('quota') ? quotaMsg(e.message.split(':')[1]) : '다시 짜지 못했어요. 한 번 더 눌러 주세요.';
+        }
+      });
+      redo = h('div', { class: 'redo' }, field('바꾸고 싶은 것', ask), h('div', { class: 'btn-row' }, redoBtn), redoMsg);
+    }
+    function collect() {
+      return rows.map((r, i) => {
         const places = r.places.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
         const oldP = r.x.places || [];
         const oldL = r.x.placesLocal || [];
@@ -881,6 +984,11 @@
           note: r.note.value.trim(),
         };
       });
+    }
+    go.addEventListener('click', async () => {
+      if (!kind) { status.textContent = '패키지인지 자유 여행인지 골라 주세요.'; return; }
+      if (!rows.length) { status.textContent = '하루 이상 있어야 해요.'; return; }
+      const days = collect();
       if (!days[0].date) { status.textContent = '1일차 날짜를 넣어 주세요. 나머지는 하루씩 이어서 채워요.'; return; }
       go.disabled = true;
       status.textContent = '날씨, 시간대, 공휴일을 맞추는 중';
@@ -910,6 +1018,7 @@
     });
     $('#app').className = '';
     $('#app').replaceChildren(h('div', { class: 'onb' },
+      redo,
       field('여행 이름', title),
       field('여행 종류', seg),
       list, h('div', { class: 'btn-row' }, add),
@@ -1089,7 +1198,8 @@
       m.place ? h('div', { class: 'band-place' }, m.place) : null,
       m.note ? h('div', { class: 'band-note' }, m.note) : null,
       h('div', { class: 'band-actions' },
-        m.lat != null ? h('a', { class: 'btn-line', href: walkTo(m.lat, m.lon), target: '_blank', rel: 'noopener' }, '가는 길') : null,
+        locOf(m) ? h('a', { class: 'btn-line', href: walkTo(locOf(m).lat, locOf(m).lon), target: '_blank', rel: 'noopener' }, '가는 길')
+          : m.place ? h('a', { class: 'btn-line', href: mapSearch(m.place), target: '_blank', rel: 'noopener' }, '지도') : null,
         photo ? h('button', { class: 'btn-line', onclick: () => showPhoto(photo) }, '사진') : null,
         h('button', { class: 'btn-line', onclick: () => meetSheet(m) }, '고치기'),
         h('button', { class: 'btn-line', onclick: () => { touch('meets', { ...m, done: true }); } }, isPackage() ? '모였어요' : '끝났어요')));
@@ -1166,9 +1276,9 @@
     const setRel = (min) => { timeIn.value = hmOf(near5(now() + min * 60000)); };
     const chips = h('div', { class: 'chips' }, [[30, '30분 뒤'], [60, '1시간 뒤'], [90, '1시간 30분 뒤'], [120, '2시간 뒤']]
       .map(([min, t]) => h('button', { type: 'button', onclick: () => setRel(min) }, t)));
-    let pos = editing && m.lat != null ? { lat: m.lat, lon: m.lon, acc: m.acc } : null;
-    const locCk = h('input', { type: 'checkbox', checked: editing ? m.lat != null : isPackage() });
-    const locMsg = h('span', { class: 'faint' }, editing ? (m.lat != null ? '저장된 위치 있음' : '') : '');
+    let pos = editing ? locOf(m) : null;
+    const locCk = h('input', { type: 'checkbox', checked: editing ? !!pos : isPackage() });
+    const locMsg = h('span', { class: 'faint' }, editing ? (pos ? '이 휴대폰에 저장된 위치 있음' : '') : '');
     const want = () => {
       if (pos || !locCk.checked) return;
       locMsg.textContent = '위치 찾는 중';
@@ -1213,7 +1323,7 @@
       field('시간', timeIn, chips),
       field('장소', placeIn),
       field('메모', noteIn),
-      h('label', { class: 'check' }, locCk, h('span', null, '지금 이 자리 위치 저장 '), locMsg),
+      h('label', { class: 'check' }, locCk, h('span', null, '지금 이 자리 위치를 이 휴대폰에 저장 '), locMsg),
       h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn-line', onclick: () => file.click() }, '장소 사진 찍어 두기'), file),
       prev,
       h('div', { class: 'foot' },
@@ -1232,8 +1342,9 @@
       }
       Object.assign(draft, { at, place: placeIn.value.trim(), note: noteIn.value.trim(), done: false });
       if (!editing) draft.tz = TZ;
-      if (locCk.checked && pos) Object.assign(draft, { lat: pos.lat, lon: pos.lon, acc: pos.acc });
-      else if (!locCk.checked) Object.assign(draft, { lat: null, lon: null, acc: null });
+      delete draft.lat; delete draft.lon; delete draft.acc;
+      if (locCk.checked && pos) setLoc(draft.id, pos);
+      else if (!locCk.checked) setLoc(draft.id, null);
       if (photo) savePhoto(draft.id, photo);
       close();
       touch('meets', draft);
@@ -1665,7 +1776,7 @@
         const r = await api('/api/ask', {
           method: 'POST',
           body: JSON.stringify({
-            q, image, history, now: now(), tz: TZ, loc: loc && { lat: loc.lat, lon: loc.lon }, wx: wxSummary(),
+            q, image, history, now: now(), tz: TZ, loc: loc && { lat: Math.round(loc.lat * 100) / 100, lon: Math.round(loc.lon * 100) / 100 }, wx: wxSummary(),
             rate: rt?.krw ? { krw: rt.krw, name: rt.name || cur, date: rt.date } : null,
           }),
         });
@@ -1801,7 +1912,9 @@
       if (!r0?.krw) { info.textContent = '환율을 아직 못 받았어요. 인터넷이 될 때 이 탭을 열면 받아 와요.'; return; }
       const got = r0.got ? ` (${mdShort(parts(r0.got).date)} ${hmOf(r0.got)}에 받음)` : '';
       const day = /^\d{4}-\d{2}-\d{2}$/.test(r0.date || '') ? md(r0.date) : r0.date || '';
-      info.textContent = `1${curName()}에 ${r0.krw >= 100 ? fmtWon(r0.krw) : fmtLoc(r0.krw)}원, ${day} ${r0.src} 기준${got}. 카드로 내면 수수료 때문에 조금 더 나와요.`;
+      info.replaceChildren(`1${curName()}에 ${r0.krw >= 100 ? fmtWon(r0.krw) : fmtLoc(r0.krw)}원, ${day} `,
+        r0.src === 'ExchangeRate-API' ? h('a', { href: 'https://www.exchangerate-api.com', target: '_blank', rel: 'noopener' }, 'Rates By Exchange Rate API') : r0.src,
+        ` 기준${got}. 카드로 내면 수수료 때문에 조금 더 나와요.`);
     }
     function drawQuick() {
       const r = rate();
@@ -1872,6 +1985,28 @@
   }
 
   // ---------- 도움 ----------
+  function contactBox() {
+    const text = h('textarea', { class: 'in', rows: 3, placeholder: '불편한 점, 틀린 설명, 개인정보 관련 요청을 적어 주세요' });
+    const reply = h('input', { class: 'in', type: 'text', placeholder: '답을 받을 연락처 (적지 않아도 돼요)' });
+    const msg = h('div', { class: 'note', role: 'status' });
+    const send = h('button', { class: 'btn-ink', type: 'button' }, '보내기');
+    send.addEventListener('click', async () => {
+      if (text.value.trim().length < 2) { msg.textContent = '내용을 적어 주세요.'; return; }
+      send.disabled = true;
+      try {
+        const r = await fetch('/api/contact', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: text.value.trim(), reply: reply.value.trim(), trip: S.id }) });
+        if (!r.ok) throw new Error('x');
+        text.value = '';
+        reply.value = '';
+        msg.textContent = '보냈어요. 고마워요.';
+      } catch {
+        msg.textContent = '보내지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.';
+      } finally {
+        send.disabled = false;
+      }
+    });
+    return [text, h('div', { style: 'margin-top:8px' }, reply), h('div', { class: 'btn-row' }, send), msg];
+  }
   function shareLink() { return `${location.origin}/#t=${S.id}.${S.key}`; }
   function helpView() {
     const t = now();
@@ -1914,6 +2049,15 @@
         h('p', { class: 'note', style: 'margin:4px 0 8px' }, '링크를 받은 사람은 같은 일정과 알림을 같이 봐요. 같이 가는 사람에게만 보내세요.'),
         shareBtn]),
       sec('떠나기 전', h('ul', { class: 'lines' }, BOOK.before.map((x) => h('li', null, x)))),
+      sec('문의 남기기', contactBox()),
+      sec('자료 출처', h('ul', { class: 'lines' },
+        h('li', null, '날씨: ', h('a', { href: 'https://open-meteo.com', target: '_blank', rel: 'noopener' }, 'Open-Meteo.com'), ' (CC BY 4.0)'),
+        h('li', null, '환율: 유럽중앙은행 기준(Frankfurter), ', h('a', { href: 'https://www.exchangerate-api.com', target: '_blank', rel: 'noopener' }, 'ExchangeRate-API')),
+        h('li', null, '공휴일: ', h('a', { href: 'https://date.nager.at', target: '_blank', rel: 'noopener' }, 'Nager.Date')),
+        h('li', null, '지도 찾기: Google 지도로 이어져요'))),
+      sec('규정', h('div', { class: 'btn-row', style: 'margin-top:6px' },
+        h('a', { class: 'btn-line', href: '/privacy.html', target: '_blank' }, '개인정보 처리방침'),
+        h('a', { class: 'btn-line', href: '/terms.html', target: '_blank' }, '이용약관'))),
       sec('설정', [
         h('p', { class: 'note', style: 'margin:4px 0 8px' }, '통역할 때 내 성별'),
         seg,
@@ -1973,11 +2117,7 @@
     return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   }
   const iosVer = () => { const m = navigator.userAgent.match(/OS (\d+)[_.](\d+)/); return m ? `${m[1]}.${m[2]}` : ''; };
-  function report(extra) {
-    if (!S.id || LOCAL) return;
-    const info = { build: BUILD, standalone: isStandalone(), ios: iosVer(), pm: 'PushManager' in window, perm: 'Notification' in window ? Notification.permission : 'none', saved: !!load('gd.push', null), ...extra };
-    api('/api/push/report', { method: 'POST', body: JSON.stringify({ info }) }).catch(() => {});
-  }
+  function report() { /* 공개판은 기기 상태를 서버에 보내지 않는다 */ }
   async function sendSub(sub) {
     const j = sub.toJSON();
     const r = await api('/api/push/sub', { method: 'POST', body: JSON.stringify({ sub: { endpoint: j.endpoint, keys: j.keys }, client: { build: BUILD, ios: iosVer(), standalone: isStandalone() } }) });
@@ -2130,7 +2270,7 @@
       await refresh();
       if (!S.id) return; // 열쇠가 틀려서 처음 화면으로 갔다
       if (!S.trip) {
-        if (S.draft) reviewView(S.draft, false);
+        if (S.draft) reviewView(S.draft, false, load('gd.makeReq', null) && S.draft.made ? load('gd.makeReq', null) : null);
         else inputView(m ? '아직 일정이 없어요. 같이 가는 사람이 일정을 넣으면 여기 보여요. 직접 넣어도 돼요.' : '');
         return;
       }

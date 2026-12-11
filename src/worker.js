@@ -16,7 +16,7 @@ const WD = ['일', '월', '화', '수', '목', '금', '토'];
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
   });
 const isQuota = (e) => /4006|neuron|free allocation|daily/i.test(String(e?.message || e || ''));
 const timeout = (ms) => new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms));
@@ -347,6 +347,67 @@ async function plan(request, env, meta) {
   }
 }
 
+// 같이 일정 짜기: 조건(어디로, 언제, 며칠, 누구와, 속도, 좋아하는 것)으로 날짜별 초안을 짠다.
+// prev 와 change 가 오면 지금 초안에서 바꿀 것만 바꾼다.
+async function make(request, env, meta) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'bad' }, 400); }
+  const dest = str(body.dest, 80);
+  const start = isDate(body.start) ? body.start : '';
+  const days = Math.max(1, Math.min(14, Number(body.days) || 0));
+  if (!dest || !start || !days) return json({ error: 'empty' }, 400);
+  const likes = (Array.isArray(body.likes) ? body.likes : []).map((x) => str(x, 20)).filter(Boolean).slice(0, 8);
+  const change = str(body.change, 300);
+  const prev = body.prev && Array.isArray(body.prev.days) ? normalizeDraft(body.prev) : null;
+  const why = await spend(env, meta.id, 'plan');
+  if (why) return over(why);
+  const pace = str(body.pace, 10);
+  const perDay = pace === '느긋하게' ? '2곳 안팎' : pace === '빡빡하게' ? '4~5곳' : '3곳 안팎';
+  const ask = [
+    `어디로: ${dest}`,
+    `출발: ${start}, ${days}일 (${days}일차가 마지막 날)`,
+    `누구와: ${str(body.who, 10) || '혼자'}`,
+    `속도: ${pace || '보통'} (하루에 들르는 곳 ${perDay})`,
+    likes.length ? `좋아하는 것: ${likes.join(', ')}` : '',
+    str(body.more, 300) ? `더 바라는 것: ${str(body.more, 300)}` : '',
+  ].filter(Boolean).join('\n');
+  const messages = [
+    {
+      role: 'system',
+      content: [
+        '너는 한국인 여행자와 같이 여행 일정을 짜는 여행 작가다. 조건에 맞는 날짜별 일정을 JSON으로만 짠다.',
+        '- n 은 1부터, date 는 출발일부터 하루씩. 날짜 수는 조건의 일수와 같게.',
+        '- 실제로 있고 널리 알려진 곳만 넣는다. 확실하지 않은 곳, 문 닫은 곳, 가게 이름은 지어내지 않는다.',
+        '- 하루 동선은 가까운 곳끼리 묶는다. 도시를 옮기는 날은 하루에 한 번만 옮기고 그날은 들르는 곳을 줄인다.',
+        '- 누구와, 속도, 좋아하는 것에 맞춘다. 부모님이나 아이와 가면 오래 걷는 곳과 계단 많은 곳을 줄인다.',
+        '- places: 그날 머무는 도시·동네 이름(한국어), placesLocal: 같은 순서로 현지어나 영어 이름. country: ISO 3166-1 두 글자.',
+        '- stops: 들르는 곳. name 은 한국어, local 은 현지어나 영어 공식 이름. 식사, 이동, 숙소는 stops 에 넣지 않는다.',
+        '- note: 그날 이동 요령이나 먹을 음식 종류를 한두 문장으로 (예: "교토역에서 JR 나라선으로 45분쯤, 점심은 나라 시내 가키노하즈시"). 관광 상투어(한눈에, 유서 깊은, 대표적인, 필수 코스)는 쓰지 않는다. 해요체로 짧게 쓰고 "~합니다", "즐기세요", "권장", "감상" 같은 말은 쓰지 않는다.',
+        '- kind 는 free, kindWhy 는 빈 문자열, title 은 "오사카·교토 4일"처럼 짧게.',
+        prev ? '- 아래 "지금 일정"에서 "바꿀 것"만 반영하고, 말하지 않은 날과 곳은 그대로 둔다.' : '',
+      ].filter(Boolean).join('\n'),
+    },
+    {
+      role: 'user',
+      content: prev
+        ? `${ask}\n\n지금 일정:\n${JSON.stringify(prev.days.map((x) => ({ n: x.n, date: x.date, places: x.places, placesLocal: x.placesLocal, country: x.country, stops: x.stops, note: x.note })))}\n\n바꿀 것: ${change || '(없음)'}`
+        : ask,
+    },
+  ];
+  try {
+    const out = await runModel(env, messages, { stream: false, maxTokens: 3500, temperature: 0.4, format: PLAN_SCHEMA, slow: true });
+    const r = parseJson(textOf(out));
+    if (!r || !Array.isArray(r.days) || !r.days.length) return json({ error: 'parse' }, 422);
+    const draft = normalizeDraft({ ...r, kind: 'free' }, start);
+    draft.kind = 'free';
+    draft.kindWhy = '';
+    draft.made = true;
+    return json({ draft });
+  } catch (e) {
+    return json({ error: isQuota(e) ? 'quota' : 'model' }, isQuota(e) ? 503 : 502);
+  }
+}
+
 // AI가 정리한 것이든 사람이 고친 것이든 같은 모양으로 맞춘다. 비어 있는 날짜는 옆날에서 채운다.
 function normalizeDraft(d, start = '') {
   const kind = ['package', 'free'].includes(d?.kind) ? d.kind : 'unknown';
@@ -632,7 +693,7 @@ function cleanItem(kind, x) {
   if (!x || typeof x.id !== 'string' || !x.id || x.id.length > 40) return null;
   const base = { id: x.id, updatedAt: num(x.updatedAt) || 0 };
   if (x.deleted) return { ...base, deleted: true };
-  if (kind === 'meets') return { ...base, at: num(x.at), tz: str(x.tz, 40), place: str(x.place, 120), note: str(x.note, 300), lat: num(x.lat), lon: num(x.lon), acc: num(x.acc), done: !!x.done };
+  if (kind === 'meets') return { ...base, at: num(x.at), tz: str(x.tz, 40), place: str(x.place, 120), note: str(x.note, 300), done: !!x.done };
   if (kind === 'hotels') return { ...base, date: str(x.date, 10), name: str(x.name, 120), address: str(x.address, 200), phone: str(x.phone, 40), note: str(x.note, 300) };
   return { ...base, text: str(x.text, 400), date: str(x.date, 10) };
 }
@@ -738,7 +799,7 @@ async function ask(request, env, meta) {
   else if (local.date < trip.from) P.push(`- 아직 출발 전이다. 출발은 ${trip.from}.`);
   else P.push('- 여행이 끝났다.');
   if (body.loc && Number.isFinite(Number(body.loc.lat)) && Number.isFinite(Number(body.loc.lon))) {
-    P.push(`- 지금 위치: 위도 ${Number(body.loc.lat).toFixed(4)}, 경도 ${Number(body.loc.lon).toFixed(4)}`);
+    P.push(`- 지금 대략 위치: 위도 ${Number(body.loc.lat).toFixed(2)}, 경도 ${Number(body.loc.lon).toFixed(2)}`);
   }
   if (body.wx) P.push(`- 날씨: ${str(body.wx, 300)}`);
   if (body.rate && Number.isFinite(Number(body.rate.krw)) && Number(body.rate.krw) > 0) {
@@ -950,6 +1011,18 @@ export default {
         return json({ id, key });
       }
 
+      // 문의 남기기: 처리방침의 연락 창구. 180일 보관.
+      if (path === '/api/contact' && method === 'POST') {
+        if (await limited(env.NEW_LIMIT, request)) return json({ error: 'busy' }, 429);
+        let body;
+        try { body = await request.json(); } catch { return json({ error: 'bad' }, 400); }
+        const text = str(body.text, 2000);
+        if (text.length < 2) return json({ error: 'empty' }, 400);
+        const item = { at: new Date().toISOString(), text, reply: str(body.reply, 120), trip: /^[a-z0-9]{10}$/.test(String(body.trip || '')) ? body.trip : '' };
+        await env.KV.put(`contact:${item.at}:${rnd(6)}`, JSON.stringify(item), { expirationTtl: 180 * 86400 });
+        return json({ ok: true });
+      }
+
       const meta = await auth(request, env);
       if (!meta) return json({ error: 'trip' }, 401);
 
@@ -965,7 +1038,7 @@ export default {
           return json({ error: String(e?.message || 'build') }, 400);
         }
         await saveMeta(env, meta);
-        try { await pusher(env, meta.id).setMeets((await readExtra(env, meta.id)).meets, meta.trip.label); } catch { /* 무시 */ }
+        try { await pusher(env, meta.id).setMeets((await readExtra(env, meta.id)).meets, meta.trip.label, expiryFor(meta.trip) * 1000); } catch { /* 무시 */ }
         return json({ trip: meta.trip });
       }
       if (path === '/api/trip' && method === 'DELETE') {
@@ -979,6 +1052,7 @@ export default {
       }
       if (path === '/api/parse/ocr' && method === 'POST') return await ocr(request, env, meta);
       if (path === '/api/parse/plan' && method === 'POST') return await plan(request, env, meta);
+      if (path === '/api/parse/make' && method === 'POST') return await make(request, env, meta);
       if (path === '/api/notes' && method === 'GET') return await notes(env, meta, Number(url.searchParams.get('n')));
       if (path === '/api/phrases' && method === 'GET') return await phrases(env, meta, String(url.searchParams.get('lang') || ''));
       if (path === '/api/extra' && method === 'PUT') {
@@ -986,7 +1060,7 @@ export default {
         try { body = await request.json(); } catch { return json({ error: 'bad' }, 400); }
         const merged = mergeExtra(await readExtra(env, meta.id), body.extra || {});
         await env.KV.put(`extra:${meta.id}`, JSON.stringify(merged), { expiration: expiryFor(meta.trip) });
-        try { await pusher(env, meta.id).setMeets(merged.meets, meta.trip?.label || '집합'); } catch (e) { console.error('push plan', e?.message || e); }
+        try { await pusher(env, meta.id).setMeets(merged.meets, meta.trip?.label || '집합', expiryFor(meta.trip) * 1000); } catch (e) { console.error('push plan', e?.message || e); }
         return json({ extra: merged });
       }
       if (path === '/api/ask' && method === 'POST') return await ask(request, env, meta);
@@ -997,17 +1071,13 @@ export default {
       // 집합 알림
       const p = pusher(env, meta.id);
       if (path === '/api/push/key' && method === 'GET') return json({ key: await p.publicKey() });
-      if (path === '/api/push/diag' && method === 'GET') return json(await p.diag());
       if (path.startsWith('/api/push/') && method === 'POST') {
         let body;
         try { body = await request.json(); } catch { return json({ error: 'bad' }, 400); }
         if (path === '/api/push/sub') {
-          if (!okSub(body.sub, env.DEV === '1')) {
-            await p.report({ ev: 'sub-rejected', client: cleanInfo(body.client) });
-            return json({ error: 'sub' }, 400);
-          }
-          const n = await p.addSub(body.sub, cleanInfo(body.client));
-          await p.setMeets((await readExtra(env, meta.id)).meets, meta.trip?.label || '집합');
+          if (!okSub(body.sub, env.DEV === '1')) return json({ error: 'sub' }, 400);
+          const n = await p.addSub(body.sub, null);
+          await p.setMeets((await readExtra(env, meta.id)).meets, meta.trip?.label || '집합', expiryFor(meta.trip) * 1000);
           return json({ ok: true, devices: n });
         }
         if (path === '/api/push/unsub') { await p.removeSub(String(body.endpoint || '')); return json({ ok: true }); }
@@ -1015,7 +1085,6 @@ export default {
           const r = await p.test(String(body.endpoint || ''));
           return json(r, r.status >= 200 && r.status < 300 ? 200 : 502);
         }
-        if (path === '/api/push/report') { await p.report(cleanInfo(body.info)); return json({ ok: true }); }
       }
       if (path === '/api/budget' && env.DEV === '1') return json(await env.BUDGET.get(env.BUDGET.idFromName('main')).status());
       return json({ error: 'not found' }, 404);

@@ -9,3 +9,8 @@
 
 로컬 실행: `npx wrangler dev --port 5660`
 배포: `npx wrangler deploy`
+
+## 규정
+- 개인정보 처리방침 `public/privacy.html`, 이용약관 `public/terms.html`
+- 문의는 KV `contact:` 키로 쌓임 (180일 보관): `npx wrangler kv key list --binding KV --prefix contact: --remote`
+- 집합 장소 위치는 휴대폰에만 저장, 서버로 보내지 않음

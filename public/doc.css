@@ -1,0 +1,17 @@
+/* 처리방침, 이용약관: 앱과 같은 종이와 잉크 */
+:root { --paper: #fbfbf9; --ink: #161616; --ink-2: #57574f; --rule: #d9d9d2; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --paper: #121211; --ink: #ecece6; --ink-2: #a9a9a0; --rule: #2f2f2b; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 16px/1.7 -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; }
+a { color: inherit; text-underline-offset: 3px; }
+.doc { max-width: 680px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 28px) 16px 60px; }
+.brand { margin: 0; font-weight: 600; color: var(--ink-2); }
+.brand a { text-decoration: none; }
+h1 { font-size: 28px; margin: 4px 0 0; letter-spacing: -0.01em; }
+.meta { color: var(--ink-2); margin: 2px 0 22px; font-size: 14px; }
+h2 { font-size: 17px; margin: 28px 0 6px; padding-bottom: 5px; border-bottom: 1.5px solid var(--ink); }
+ul { padding-left: 20px; }
+li { margin: 4px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+th { text-align: left; font-weight: 600; color: var(--ink-2); border-bottom: 1.5px solid var(--ink); padding: 6px 6px 6px 0; }
+td { border-bottom: 1px solid var(--rule); padding: 8px 6px 8px 0; vertical-align: top; }

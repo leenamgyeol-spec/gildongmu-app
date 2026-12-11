@@ -79,3 +79,27 @@ for (const size of [180, 512]) {
   writeFileSync(out, png(size));
   console.log('wrote', out);
 }
+
+// 링크 미리보기 그림 1200x630: 주황 바탕 가운데에 같은 깃발 (글자 없이)
+function pngWH(W, H, inkAt) {
+  const ss = 3;
+  const raw = Buffer.alloc((W * 3 + 1) * H);
+  for (let y = 0; y < H; y++) {
+    raw[y * (W * 3 + 1)] = 0;
+    for (let x = 0; x < W; x++) {
+      let hit = 0;
+      for (let sy = 0; sy < ss; sy++) for (let sx = 0; sx < ss; sx++) if (inkAt(x + (sx + 0.5) / ss, y + (sy + 0.5) / ss)) hit++;
+      const a = hit / (ss * ss);
+      const o = y * (W * 3 + 1) + 1 + x * 3;
+      for (let c = 0; c < 3; c++) raw[o + c] = Math.round(BG[c] * (1 - a) + INK[c] * a);
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+}
+{
+  const S = 520; const ox = (1200 - S) / 2; const oy = (630 - S) / 2;
+  writeFileSync(join(here, '..', 'public', 'og.png'), pngWH(1200, 630, (x, y) => ink((x - ox) / S, (y - oy) / S)));
+  console.log('wrote og.png');
+}

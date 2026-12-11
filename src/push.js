@@ -128,11 +128,8 @@ export class Pusher extends DurableObject {
   }
 
   // 무슨 일이 있었는지 최근 40개를 남긴다 (알림이 안 올 때 어디서 끊겼는지 보려고)
-  async note(ev) {
-    const log = (await this.ctx.storage.get('log')) || [];
-    log.push({ t: Date.now(), ...ev });
-    await this.ctx.storage.put('log', log.slice(-40));
-  }
+  // 공개판은 진단 기록을 남기지 않는다 (처리방침에 적은 것만 저장)
+  async note() {}
 
   async addSub(sub, client) {
     const subs = ((await this.ctx.storage.get('subs')) || []).filter((s) => s.endpoint !== sub.endpoint);
@@ -181,8 +178,9 @@ export class Pusher extends DurableObject {
     return out;
   }
 
-  async setMeets(meets, label) {
+  async setMeets(meets, label, expireAt) {
     if (label) await this.ctx.storage.put('label', label);
+    if (expireAt) await this.ctx.storage.put('expireAt', expireAt);
     const keep = (Array.isArray(meets) ? meets : [])
       .filter((m) => m && !m.deleted && !m.done && Number.isFinite(m.at))
       .map((m) => ({ id: String(m.id), at: m.at, tz: m.tz || '', place: m.place || '', note: m.note || '' }));
@@ -202,6 +200,8 @@ export class Pusher extends DurableObject {
       const t = Math.max(now, m.at - LEAD);
       if (next == null || t < next) next = t;
     }
+    const expireAt = await this.ctx.storage.get('expireAt');
+    if (next == null && expireAt) next = expireAt;
     if (next == null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
     return next;
@@ -209,6 +209,8 @@ export class Pusher extends DurableObject {
 
   async alarm() {
     const now = Date.now();
+    const expireAt = await this.ctx.storage.get('expireAt');
+    if (expireAt && now >= expireAt) { await this.ctx.storage.deleteAll(); return; }
     const meets = (await this.ctx.storage.get('meets')) || [];
     const sent = (await this.ctx.storage.get('sent')) || {};
     let subs = (await this.ctx.storage.get('subs')) || [];

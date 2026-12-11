@@ -361,3 +361,13 @@ select.in { appearance: none; -webkit-appearance: none; background: var(--paper)
 .blank-sheet .plan tr { cursor: default; }
 .blank-sheet .plan td { height: 46px; }
 .blank-sheet .plan td.r { font-weight: 400; font-size: 14px; vertical-align: middle; }
+
+/* 같이 일정 짜기, 처음 화면 동의 */
+.picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.picks button { min-height: 40px; padding: 0 12px; border: 1.5px solid var(--ink); background: none; border-radius: 2px; font-size: 15px; }
+.picks button[aria-pressed='true'] { background: var(--ink); color: var(--paper); font-weight: 700; }
+.two { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
+.redo { margin-top: 16px; padding: 12px 0 4px; border-top: 1.5px solid var(--ink); border-bottom: 1px solid var(--rule); }
+.consent { display: flex; gap: 10px; align-items: flex-start; margin-top: 20px; font-size: 15px; line-height: 1.5; }
+.consent input { width: 20px; height: 20px; margin-top: 2px; flex: none; accent-color: var(--ink); }
+.consent a { text-decoration: underline; text-underline-offset: 3px; }
