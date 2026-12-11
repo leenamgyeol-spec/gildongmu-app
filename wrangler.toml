@@ -42,7 +42,7 @@ simple = { limit = 3, period = 60 }
 
 [vars]
 # 화면(app.js)의 BUILD, sw.js 의 BUILD, index.html 의 ?v= 를 같이 올린다.
-BUILD = "3"
+BUILD = "4"
 MODEL = "@cf/google/gemma-4-26b-a4b-it"
 MODEL_FALLBACK = "@cf/mistralai/mistral-small-3.1-24b-instruct"
 VISION_FALLBACK = "@cf/meta/llama-4-scout-17b-16e-instruct"

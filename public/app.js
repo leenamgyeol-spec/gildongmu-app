@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   // 배포할 때 wrangler.toml 의 BUILD, sw.js 의 BUILD, index.html 의 ?v= 와 같이 올린다.
-  const BUILD = 3;
+  const BUILD = 4;
   const BOOK = window.BOOK;
   const qs = new URLSearchParams(location.search);
 
@@ -758,7 +758,63 @@
       h('label', { class: 'consent', for: 'agree' }, agree,
         h('span', null, '만 14세 이상이고, ', h('a', { href: '/privacy.html', target: '_blank' }, '개인정보 처리방침'), '과 ', h('a', { href: '/terms.html', target: '_blank' }, '이용약관'), '에 동의해요.')),
       btn, btn2, note,
-      h('p', { class: 'note', style: 'margin-top:14px' }, '※ 같이 가는 사람이 이미 만들었으면 받은 초대 링크를 여세요.')));
+      h('p', { class: 'note', style: 'margin-top:14px' }, '※ 같이 가는 사람이 이미 만들었으면 받은 초대 링크를 여세요.'),
+      installGuide()));
+  }
+
+  // 홈 화면에 추가하는 법 (이미 홈 화면 앱으로 열었으면 안 보임)
+  let installEvt = null;
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; document.querySelectorAll('.install-now').forEach((b) => { b.hidden = false; }); });
+  const shareIcon = () => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('class', 'glyph');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = '<path d="M6.5 8H5v10h10V8h-1.5M10 2v10M6.8 5.2 10 2l3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.6"/>';
+    return svg;
+  };
+  function installGuide() {
+    if (isStandalone()) return null;
+    const ua = navigator.userAgent;
+    const inKakao = /KAKAOTALK/i.test(ua);
+    const inApp = inKakao || /NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(ua);
+    let os = IS_IOS ? 'ios' : 'android';
+    const seg = h('div', { class: 'seg', style: 'margin-top:10px' });
+    const body = h('div');
+    const step = (...c) => h('li', null, ...c);
+    const draw = () => {
+      seg.replaceChildren(...[['ios', '아이폰'], ['android', '안드로이드']].map(([k, t]) =>
+        h('button', { type: 'button', 'aria-pressed': String(os === k), onclick: () => { os = k; draw(); } }, t)));
+      const now = h('button', { class: 'btn-ink btn-wide install-now', type: 'button', hidden: !installEvt, style: 'margin-top:12px' }, '지금 홈 화면에 추가');
+      now.addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => null); installEvt = null; now.hidden = true; });
+      body.replaceChildren(
+        os === 'ios'
+          ? h('ol', { class: 'add-steps' },
+            step(h('b', null, '사파리'), '로 이 주소를 열어요.'),
+            step('아래쪽 ', h('b', null, '공유 버튼'), ' ', shareIcon(), ' 을 눌러요. 안 보이면 오른쪽 아래 ', h('b', null, '⋯'), ' 을 먼저 눌러요.'),
+            step('목록을 내려 ', h('b', null, '홈 화면에 추가'), '를 누르고, 오른쪽 위 ', h('b', null, '추가'), '를 눌러요.'),
+            step('홈 화면에 생긴 ', h('b', null, '길동무'), ' 아이콘으로 열어서 시작해요.'))
+          : h('div', null,
+            now,
+            h('ol', { class: 'add-steps' },
+              step(h('b', null, '크롬'), '으로 이 주소를 열어요.'),
+              step('오른쪽 위 ', h('b', null, '⋮'), ' 메뉴를 눌러요.'),
+              step(h('b', null, '홈 화면에 추가'), ' 또는 ', h('b', null, '앱 설치'), '를 누르고 ', h('b', null, '설치'), '를 눌러요.'),
+              step('홈 화면에 생긴 ', h('b', null, '길동무'), ' 아이콘으로 열어서 시작해요.')),
+            h('p', { class: 'note' }, '※ 삼성 인터넷은 아래 ≡ 메뉴 → 현재 페이지 추가 → 홈 화면.')),
+        h('p', { class: 'note' }, os === 'ios'
+          ? '※ 아이폰은 홈 화면 앱에서만 알림이 와요. 사파리와 홈 화면 앱은 저장 공간이 따로라서, 일정을 넣기 전에 먼저 추가하는 게 편해요.'
+          : '※ 홈 화면에 두면 앱처럼 열리고, 인터넷이 끊겨도 일정이 보여요.'));
+    };
+    draw();
+    const kakao = inKakao
+      ? h('a', { class: 'btn-line btn-wide', style: 'margin-top:10px', href: 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.origin + '/') }, IS_IOS ? '사파리로 열기' : '크롬으로 열기')
+      : null;
+    return h('section', { class: 'install' },
+      h('h2', { class: 'sec-h' }, '홈 화면에 추가하기'),
+      inApp ? h('p', { class: 'msg' }, '지금은 다른 앱 안에서 열려 있어요. 먼저 ' + (IS_IOS ? '사파리' : '크롬') + '로 열어 주세요.') : null,
+      kakao, seg, body);
   }
 
   // 같이 일정 짜기: 어디로, 언제, 며칠, 누구와, 어떤 속도, 좋아하는 것 → 날짜별 초안

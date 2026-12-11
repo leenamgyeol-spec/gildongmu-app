@@ -371,3 +371,12 @@ select.in { appearance: none; -webkit-appearance: none; background: var(--paper)
 .consent { display: flex; gap: 10px; align-items: flex-start; margin-top: 20px; font-size: 15px; line-height: 1.5; }
 .consent input { width: 20px; height: 20px; margin-top: 2px; flex: none; accent-color: var(--ink); }
 .consent a { text-decoration: underline; text-underline-offset: 3px; }
+
+/* 시작 화면: 홈 화면에 추가하는 법 */
+.install { margin-top: 30px; padding-top: 4px; }
+.install .sec-h { font-size: 16px; margin: 0; padding-bottom: 6px; border-bottom: 1.5px solid var(--ink); }
+.add-steps { margin: 12px 0 0; padding: 0; list-style: none; counter-reset: st; }
+.add-steps li { counter-increment: st; position: relative; padding: 9px 0 9px 30px; border-bottom: 1px solid var(--rule); font-size: 15px; line-height: 1.55; }
+.add-steps li::before { content: counter(st); position: absolute; left: 0; top: 9px; width: 20px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.glyph { width: 17px; height: 17px; vertical-align: -3px; }
+.install-now[hidden] { display: none; }

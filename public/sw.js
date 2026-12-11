@@ -1,10 +1,10 @@
 // 길동무 서비스 워커: 화면 파일과 글꼴을 저장해 두고 인터넷이 없어도 열리게 한다.
 // 집합 알림(웹 푸시)도 여기서 받아 띄운다.
 // 일정과 메모는 화면(app.js)이 localStorage 에 따로 저장한다. /api/* 는 저장하지 않는다.
-const BUILD = 3;
+const BUILD = 4;
 const CACHE = `gd-${BUILD}`;
 const FONTS = 'gd-fonts';
-const SHELL = ['/', '/app.css?v=3', '/app.js?v=3', '/book.js?v=3', '/manifest.webmanifest', '/icon-180.png', '/icon-512.png'];
+const SHELL = ['/', '/app.css?v=4', '/app.js?v=4', '/book.js?v=4', '/manifest.webmanifest', '/icon-180.png', '/icon-512.png'];
 
 // 화면이 "몇 번째 버전이야?" 하고 물으면 대답한다 (알림 문제 찾을 때 씀)
 self.addEventListener('message', (e) => {
