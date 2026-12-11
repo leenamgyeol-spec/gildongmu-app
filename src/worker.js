@@ -380,7 +380,7 @@ async function make(request, env, meta) {
         '- 실제로 있고 널리 알려진 곳만 넣는다. 확실하지 않은 곳, 문 닫은 곳, 가게 이름은 지어내지 않는다.',
         '- 하루 동선은 가까운 곳끼리 묶는다. 도시를 옮기는 날은 하루에 한 번만 옮기고 그날은 들르는 곳을 줄인다.',
         '- 누구와, 속도, 좋아하는 것에 맞춘다. 부모님이나 아이와 가면 오래 걷는 곳과 계단 많은 곳을 줄인다.',
-        '- places: 그날 머무는 도시·동네 이름(한국어), placesLocal: 같은 순서로 현지어나 영어 이름. country: ISO 3166-1 두 글자.',
+        '- places: 그날 머무는 도시·동네 이름(한국어만, 영어를 섞지 않는다), placesLocal: 같은 순서로 현지어나 영어 이름. 예: places ["교토"], placesLocal ["Kyoto"]. country: ISO 3166-1 두 글자.',
         '- stops: 들르는 곳. name 은 한국어, local 은 현지어나 영어 공식 이름. 식사, 이동, 숙소는 stops 에 넣지 않는다.',
         '- note: 그날 이동 요령이나 먹을 음식 종류를 한두 문장으로 (예: "교토역에서 JR 나라선으로 45분쯤, 점심은 나라 시내 가키노하즈시"). 관광 상투어(한눈에, 유서 깊은, 대표적인, 필수 코스)는 쓰지 않는다. 해요체로 짧게 쓰고 "~합니다", "즐기세요", "권장", "감상" 같은 말은 쓰지 않는다.',
         '- kind 는 free, kindWhy 는 빈 문자열, title 은 "오사카·교토 4일"처럼 짧게.',
@@ -412,8 +412,19 @@ async function make(request, env, meta) {
 function normalizeDraft(d, start = '') {
   const kind = ['package', 'free'].includes(d?.kind) ? d.kind : 'unknown';
   let days = (Array.isArray(d?.days) ? d.days : []).slice(0, 40).map((x, i) => {
-    const places = (Array.isArray(x?.places) ? x.places : []).map((p) => str(p, 40)).filter(Boolean).slice(0, 8);
-    const local = (Array.isArray(x?.placesLocal) ? x.placesLocal : []).map((p) => str(p, 60));
+    let places = (Array.isArray(x?.places) ? x.places : []).map((p) => str(p, 40)).filter(Boolean).slice(0, 8);
+    let local = (Array.isArray(x?.placesLocal) ? x.placesLocal : []).map((p) => str(p, 60));
+    // "교토, Kyoto"처럼 한국어 이름 뒤에 영어 이름을 같은 칸에 넣은 경우: 영어 쪽은 현지 이름으로 옮긴다
+    const HAN = /[가-힣]/;
+    if (places.some((p) => HAN.test(p)) && places.some((p) => !HAN.test(p))) {
+      const P = [], L = [];
+      places.forEach((p, k) => {
+        if (!HAN.test(p) && P.length) { if (L[P.length - 1] === P[P.length - 1] || !L[P.length - 1]) L[P.length - 1] = p; return; }
+        P.push(p);
+        L.push(local[k] && !local.slice(0, k).includes(local[k]) ? local[k] : p);
+      });
+      places = P; local = L;
+    }
     return {
       n: Number.isInteger(x?.n) && x.n > 0 ? x.n : i + 1,
       date: isDate(x?.date) ? x.date : '',
